@@ -2,10 +2,11 @@
 #include <QDebug>
 #include <QFileInfo>
 #include <QMimeData>
+#include <QGyroscope>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QImageReader>
-#include <QRotationSensor>
+#include <QAccelerometer>
 
 namespace
 {
@@ -52,36 +53,43 @@ inline QMatrix3x3 toQMatrix(Eigen::Matrix3d const& m)
     return QMatrix3x3(mf.data());
 }
 
-double normalizedAngle(double angle)
-{
-    while(angle > M_PI)
-        angle -= M_PI*2;
-    while(angle < -M_PI)
-        angle += M_PI*2;
-    return angle;
-}
-
 }
 
 Canvas::Canvas(QWidget* parent)
     : QOpenGLWidget(parent)
-    , sensor_(new QRotationSensor(this))
+    , accelero_(new QAccelerometer(this))
+    , gyro_(new QGyroscope(this))
 {
     setFormat(makeGLSurfaceFormat());
     setAcceptDrops(true);
-    const int freq = 1000 / 60;
-    frameTimer_.start(freq);
+    const int freq = 1000 / 30;
+    frameTimer_.start(freq / 2);
     connect(&frameTimer_, &QTimer::timeout, this, qOverload<>(&Canvas::update));
-    sensor_->setDataRate(2 * freq);
-    if(sensor_->connectToBackend())
+    if(accelero_->connectToBackend())
     {
-        qDebug() << "Sensor connected to backend, starting";
-        sensor_->start();
+        qDebug() << "Accelerometer connected to backend, starting";
+        accelero_->setDataRate(freq);
+        connect(accelero_, &QSensor::readingChanged, this, &Canvas::handleAcceleroReading);
+        accelero_->start();
     }
     else
     {
-        qDebug() << "Failed to connect sensor to backend";
+        qDebug() << "Failed to connect accelerometer to backend";
     }
+    if(gyro_->connectToBackend())
+    {
+        qDebug() << "Gyroscope connected to backend, starting";
+        gyro_->setDataRate(freq);
+        connect(gyro_, &QSensor::readingChanged, this, &Canvas::handleGyroReading);
+        gyro_->start();
+    }
+    else
+    {
+        qDebug() << "Failed to connect gyroscope to backend";
+    }
+
+    constexpr int kVelocityFilterCutoffFrequency = 6;
+    sfusion_.SetLowPassFilter(kVelocityFilterCutoffFrequency);
 }
 
 void Canvas::setupBuffers()
@@ -138,7 +146,7 @@ vec3 calcViewDir()
     vec2 pos=position.xy;
     float camDistToScreen = 1. / tan(horizViewAngle/2.);
     pos.y /= viewportAspectRatio;
-    return cameraRotation * normalize(vec3(-camDistToScreen, pos));
+    return cameraRotation * normalize(vec3(pos, -camDistToScreen));
 }
 
 void main()
@@ -214,8 +222,8 @@ Eigen::Matrix3d Canvas::cameraRotation() const
     using namespace Eigen;
     Matrix3d m;
     m = AngleAxisd(yaw_ + deltaYaw_, Vector3d::UnitZ()) *
-        AngleAxisd(pitch_ + deltaPitch_, -Vector3d::UnitY()) *
-        AngleAxisd(deltaRoll_, Vector3d::UnitX());
+        AngleAxisd(pitch_ + deltaPitch_, Vector3d::UnitX()) *
+        AngleAxisd(deltaRoll_, Vector3d::UnitY());
     return m;
 }
 
@@ -380,29 +388,20 @@ void Canvas::paintGL()
         image_ = {};
     }
 
-    if(const auto rot = sensor_->reading(); rot && sensor_->hasZ())
+    if(haveAccelData_ && haveGyroData_)
     {
+        const auto rot = sfusion_.PredictRotation(0);
+        double angle;
+        cardboard::Rotation::VectorType axis;
+        rot.GetAxisAndAngle(&axis, &angle);
+
         using namespace Eigen;
         Matrix3d sensorRotation;
-        sensorRotation =
-            // Compensate for the default 0,0,0 orientation,
-            // which represents the phone lying on a table.
-            AngleAxisd(M_PI/2, -Vector3d::UnitY()) *
-            // Apply the sensed rotation
-            AngleAxisd(rot->z() * DEGREE, Vector3d::UnitX()) *
-            AngleAxisd(rot->x() * DEGREE, Vector3d::UnitY()) *
-            AngleAxisd(rot->y() * DEGREE, Vector3d::UnitZ());
-        const Vector3d rpy = sensorRotation.eulerAngles(2,1,0).reverse();
+        sensorRotation = AngleAxisd(-angle, Vector3d(axis[0],axis[1],axis[2]));
+        const Vector3d rpy = sensorRotation.eulerAngles(2,0,1).reverse();
         deltaRoll_ = rpy[0];
-        deltaPitch_ = -rpy[1];
+        deltaPitch_ = rpy[1];
         deltaYaw_ = rpy[2];
-        if(std::abs(deltaPitch_) > M_PI/2)
-        {
-            // Invert the whole set of angles
-            deltaRoll_  = normalizedAngle(deltaRoll_ - M_PI);
-            deltaPitch_ = normalizedAngle(M_PI - deltaPitch_);
-            deltaYaw_   = normalizedAngle(deltaYaw_ - M_PI);
-        }
     }
 
     glBindVertexArray(vao_);
@@ -417,4 +416,30 @@ void Canvas::paintGL()
     glBindTexture(GL_TEXTURE_2D, 0);
 
     glBindVertexArray(0);
+}
+
+void Canvas::handleAcceleroReading()
+{
+    const auto reading = accelero_->reading();
+    cardboard::AccelerometerData data;
+    data.data = cardboard::Vector3(reading->x(),
+                                   reading->y(),
+                                   reading->z());
+    data.sensor_timestamp_ns = reading->timestamp() * 1000;
+    data.system_timestamp = reading->timestamp() * 1000;
+    sfusion_.ProcessAccelerometerSample(data);
+    haveAccelData_ = true;
+}
+
+void Canvas::handleGyroReading()
+{
+    const auto reading = gyro_->reading();
+    cardboard::GyroscopeData data;
+    data.data = cardboard::Vector3(reading->x() * DEGREE,
+                                   reading->y() * DEGREE,
+                                   reading->z() * DEGREE);
+    data.sensor_timestamp_ns = reading->timestamp() * 1000;
+    data.system_timestamp = reading->timestamp() * 1000;
+    sfusion_.ProcessGyroscopeSample(data);
+    haveGyroData_ = true;
 }

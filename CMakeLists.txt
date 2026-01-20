@@ -47,6 +47,22 @@ endif()
 
 qt6_add_resources(RES_SOURCES resources.qrc)
 
+if(ANDROID)
+set(Cardboard_SOURCES
+      cardboard/sensors/gyroscope_bias_estimator.cc
+      cardboard/sensors/lowpass_filter.cc
+      cardboard/sensors/mean_filter.cc
+      cardboard/sensors/median_filter.cc
+      cardboard/sensors/sensor_fusion_ekf.cc
+      cardboard/util/matrix_3x3.cc
+      cardboard/util/matrix_4x4.cc
+      cardboard/util/matrixutils.cc
+      cardboard/util/rotation.cc
+      cardboard/util/vectorutils.cc
+   )
+include_directories(cardboard)
+endif()
+
 qt_add_executable(fourpiview
                     main.cpp
                     Utils.cpp
@@ -54,6 +70,7 @@ qt_add_executable(fourpiview
                     Gallery.cpp
                     MainWin.cpp
                     ImageFinder.cpp
+                    ${Cardboard_SOURCES}
                     ${RES_SOURCES}
                     android/AndroidManifest.xml
                     android/build.gradle

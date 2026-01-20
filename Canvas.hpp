@@ -9,9 +9,11 @@
 #include <QOpenGLShaderProgram>
 #include <QOpenGLExtraFunctions>
 #include <Eigen/Dense>
+#include "sensors/sensor_fusion_ekf.h"
 
 class ToolsWidget;
-class QRotationSensor;
+class QAccelerometer;
+class QGyroscope;
 class Canvas : public QOpenGLWidget, public QOpenGLExtraFunctions
 {
     Q_OBJECT
@@ -34,8 +36,12 @@ class Canvas : public QOpenGLWidget, public QOpenGLExtraFunctions
     QImage image_;
     int viewportWidth_ = 0, viewportHeight_ = 0;
     int maxTexSize_ = 0;
-    QRotationSensor* sensor_ = nullptr;
+    cardboard::SensorFusionEkf sfusion_;
+    QAccelerometer* accelero_ = nullptr;
+    QGyroscope* gyro_ = nullptr;
     QTimer frameTimer_;
+    bool haveAccelData_ = false;
+    bool haveGyroData_ = false;
 
 public:
     Canvas(QWidget* parent=nullptr);
@@ -64,6 +70,8 @@ private:
     void setupBuffers();
     void setupShaders();
     void setDragMode(DragMode mode, int x=0, int y=0) { dragMode_=mode; prevMouseX_=x; prevMouseY_=y; }
+    void handleAcceleroReading();
+    void handleGyroReading();
     Eigen::Matrix3d cameraRotation() const;
     Eigen::Vector3d calcViewDir(double screenX, double screenY) const;
 };
