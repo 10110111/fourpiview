@@ -104,7 +104,9 @@ void ImageFinder::findAllImages()
     // Gallery is usually stored in DCIM. So let's just ask for the generic
     // data location, hoping that it will include both picture locations as
     // subdirectories.
-    const auto dataPaths = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
+    auto dataPaths = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
+    dataPaths << "/storage/emulated/0";
+    dataPaths.removeDuplicates();
 #else
     const auto dataPaths = QStandardPaths::standardLocations(QStandardPaths::PicturesLocation);
 #endif
@@ -119,9 +121,19 @@ void ImageFinder::findAllImages()
                 qDebug().noquote() << "Failed to get" << storagePermission << "permission";
         }
     }
+    {
+        using namespace QtAndroidPrivate;
+        const QString imagePermission = "android.permission.READ_MEDIA_IMAGES";
+        if(checkPermission(imagePermission).result() == Denied)
+        {
+            if(requestPermission(imagePermission).result() == Denied)
+                qDebug().noquote() << "Failed to get" << imagePermission << "permission";
+        }
+    }
 #endif
 
     imageInfos_.clear();
+    qDebug() << "Data paths:" << dataPaths;
     for(const auto& dataPath : dataPaths)
     {
         QDirIterator it(dataPath, {"*.JPG", "*.PNG"}, QDir::Files, QDirIterator::Subdirectories);
